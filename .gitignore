@@ -1,0 +1,16 @@
+# Never check in a local handout or a generated reading list.
+*.[pP][dD][fF]
+*.csv
+*.html
+*.txt
+demo/
+results/
+.env*
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.DS_Store
