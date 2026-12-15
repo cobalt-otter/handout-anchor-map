@@ -38,6 +38,10 @@ py -m venv .venv
 python -m pip install .
 ```
 
+Run `handout-anchor-map --help` for examples or `handout-anchor-map --version`
+to check the installation. Supply each option once. Combine several ranges
+in one `--pages` value or one list file.
+
 With that environment active, choose a **new** output directory. Quote paths
 containing spaces. Count every page starting at 1, including any title pages.
 Ignore printed numbers, Roman numerals and custom viewer labels.
@@ -68,6 +72,7 @@ The HTML has no scripts or external assets.
 | 0 | `pages.txt`, `report.html`, `mapping.csv` | Copy the comma-separated numbers from the text file. Check any essential diagrams separately. |
 | 1 | `report.html`, `mapping.csv` | Compare highlighted pages in the PDFs. Fill the blank destinations in a **copy** of the CSV before sharing the assignment. |
 | 2 | Input or output error | Check the message, PDF structure, list bounds and output path. The parent folder must already exist. |
+| 130 | Interrupted | Check the destination before retrying with a fresh name. |
 
 The CSV columns are `old_page,new_page,status,reason,candidates`. Only
 `unchanged` and `moved` rows carry a destination. A `review` row can show up to
@@ -99,6 +104,10 @@ The last command deliberately exits 1. Compare `demo/ready/pages.txt` with
 - Use trusted, unencrypted text PDFs. Scans, diagrams, invisible text, wrong
   font mappings and layout changes can defeat text extraction or make a text
   match misleading. A matching position says nothing about visual identity.
+  **Check the originals even on exit 0** if a full copy coexists with retitled
+  split sections, a long shared header dominates a short prompt, or both
+  text layers contain the same unreadable characters. These cases can pass
+  the automatic checks.
 - For visual changes use a [comparison tool](PRIOR-ART.md). This command only
   maps the requested entries. It does not inventory every insertion or deletion.
 

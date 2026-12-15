@@ -68,3 +68,31 @@ the three unresolved entries visible.
 The [CI workflow](../.github/workflows/test.yml) targets Python 3.10 and 3.14
 on Linux, macOS and Windows. The local results above cover only the stated
 machine and interpreter. See the repository's Actions tab for actual CI runs.
+
+## 0.1.1 entry-point checks
+
+Compared with local commit `42b52f74871530d15968cdb886aca0447cee4259` on
+2026-12-12 using the same macOS arm64, Python and PDF dependencies listed above.
+The installed 0.1.1 build passed **31 tests** (26 previous tests and five
+entry-point tests). The installed console command reported version 0.1.1.
+
+| Synthetic case | 0.1.0 | 0.1.1 |
+| --- | --- | --- |
+| `--pages 1 --pages 3` | Exit 0, silently used 3 | Exit 2, no directory |
+| `--pages 1 --out first --out second` | Exit 0, silently used second | Exit 2, neither directory created |
+| Demo list file | Exit 0, `1,4,2,1` | Same output bytes |
+| Demo pages 1–6 | Exit 1, three review rows | Same CSV bytes, no `pages.txt` |
+
+A simulated keyboard interrupt while rendering HTML returned 130 and removed
+the incomplete result. Abrupt process termination and power loss were not
+tested. No new platform or browser coverage is claimed.
+
+### Known matching limitations
+
+Five extra synthetic probes on the original installed command returned 0
+when manual review would be safer. They covered a complete page alongside
+retitled fragments in either edition, a long common header above a short
+question, and identical NUL or replacement characters on both sides.
+These probes are separate from the passing suite. **This patch does not
+change the matching algorithm.** Inspect such assignments manually.
+No performance change is claimed.

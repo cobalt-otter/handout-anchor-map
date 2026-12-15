@@ -2,96 +2,159 @@
 
 import argparse
 import logging
+import stat
 import sys
 import warnings
 from collections import Counter
 from pathlib import Path
 
-from pypdf import PdfReader
-
 from .core import LIST_LIMIT, InputError, map_pages, parse_pages
 from .report import candidates, write_report
 
 
+_EXAMPLE = 'handout-anchor-map old.pdf new.pdf --pages "3,1-2,3" --out week-1'
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise InputError("Invalid arguments. Run handout-anchor-map --help for usage.")
+        # argparse diagnostics can include arbitrary file names and list values.
+        raise InputError("Check the arguments and quote paths with spaces. Run handout-anchor-map --help.")
+
+
+class _Once(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            raise InputError(f"Use {option_string} only once.")
+        setattr(namespace, self.dest, values)
 
 
 def _arguments(argv):
     parser = _Parser(
-        prog="handout-anchor-map", allow_abbrev=False,
-        description="Transfer a reading list between two local text PDFs. Physical pages start at 1.",
+        prog="handout-anchor-map", allow_abbrev=False, exit_on_error=False,
+        usage="%(prog)s OLD.pdf NEW.pdf (--pages PAGES | --list FILE) --out DIR",
+        description="Transfer a reading list offline between PDFs with selectable text. "
+                    "Count physical pages from 1, including covers.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=f"""Examples
+  {_EXAMPLE}
+  handout-anchor-map old.pdf new.pdf --list assigned.txt --out week-2
+
+Exit codes
+  0  Copy the new list from pages.txt. Check diagrams separately.
+  1  Open report.html to review uncertain pages. No pages.txt created.
+  2  Check the input or output location.
+130  Interrupted.""",
     )
-    parser.add_argument("old", type=Path, metavar="OLD.pdf")
-    parser.add_argument("new", type=Path, metavar="NEW.pdf")
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--pages", help="Old pages, e.g. 3,1-2,3")
-    source.add_argument("--list", type=Path, metavar="FILE", help="UTF-8 list, comma or newline separated")
-    parser.add_argument("--out", type=Path, required=True, help="Fresh directory under an existing parent")
-    return parser.parse_args(argv)
+    parser.add_argument("old", type=Path, nargs="?", metavar="OLD.pdf", help="Original handout")
+    parser.add_argument("new", type=Path, nargs="?", metavar="NEW.pdf", help="Revised handout")
+    parser.add_argument("--pages", action=_Once, help="Old pages and ascending ranges, e.g. 3,1-2,3")
+    parser.add_argument("--list", action=_Once, type=Path, metavar="FILE",
+                        help="UTF-8 list of old pages, comma or newline separated")
+    parser.add_argument("--out", action=_Once, type=Path, metavar="DIR",
+                        help="New directory under an existing parent")
+    parser.add_argument("--version", action="store_true", help="Show installed version and exit")
+    try:
+        args = parser.parse_args(argv)
+    except argparse.ArgumentError as error:
+        if error.argument_name in ("--pages", "--list", "--out"):
+            raise InputError(f"Provide a value for {error.argument_name}.") from None
+        parser.error(None)
+    if args.version:
+        from importlib.metadata import PackageNotFoundError, version
+        try:
+            release = version("handout-anchor-map")
+        except PackageNotFoundError:
+            release = "source build"
+        print(f"{parser.prog} {release}")
+        parser.exit()
+    if args.old is None or args.new is None:
+        raise InputError(f"Provide OLD.pdf then NEW.pdf. Run handout-anchor-map --help.\n  {_EXAMPLE}")
+    if (args.pages is None) == (args.list is None):
+        raise InputError("Choose exactly one of --pages or --list.")
+    if args.out is None:
+        raise InputError("Use --out to name a new output directory.")
+    return args
+
+
+def _file_size(path: Path, label: str) -> int:
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        raise InputError(f"{label} not found. Check the path and current directory.") from None
+    except OSError:
+        raise InputError(f"Cannot access the {label}. Check file permissions.") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise InputError(f"Choose a regular file for the {label}.")
+    return info.st_size
 
 
 def _read_list(path: Path) -> str:
+    _file_size(path, "--list file")
     try:
-        if not path.is_file():
-            raise InputError("Expected a regular page list file.")
         with path.open("rb") as stream:
             data = stream.read(LIST_LIMIT + 1)
         if len(data) > LIST_LIMIT:
             raise InputError("Page list exceeds 64 KiB.")
         return data.decode("utf-8-sig")
-    except (OSError, UnicodeError):
-        raise InputError("Cannot read page list. Check the file and UTF-8 encoding.") from None
+    except UnicodeError:
+        raise InputError("Save the --list file as UTF-8 plain text.") from None
+    except OSError:
+        raise InputError("Cannot read the --list file. Check file permissions.") from None
 
 
 def _read_pdf(path: Path, edition: str) -> list[str]:
+    size = _file_size(path, f"{edition} PDF")
+    if not size:
+        raise InputError(f"The {edition} PDF is empty. Choose a complete copy.")
+    if size > 100 * 1024**2:
+        raise InputError(f"The {edition} PDF exceeds 100 MiB.")
+
+    # Keep help and argument checks independent of the PDF engine.
+    from pypdf import PdfReader
+
     # Parser warnings and exceptions may contain fragments of the source file.
     previous = logging.root.manager.disable
     try:
         logging.disable(logging.CRITICAL)
-        if not path.is_file() or path.stat().st_size > 100 * 1024**2:
-            raise InputError(f"Expected a regular {edition} PDF of at most 100 MiB.")
         with warnings.catch_warnings(), path.open("rb") as stream:
             warnings.simplefilter("ignore")
             reader = PdfReader(stream, strict=True)
             if reader.is_encrypted:
-                raise InputError(f"The {edition} PDF is encrypted.")
+                raise InputError(f"The {edition} PDF is encrypted. Choose an unencrypted copy.")
             if not 1 <= len(reader.pages) <= 1000:
                 raise InputError(f"The {edition} PDF must have 1 to 1,000 pages.")
             texts = []
             total = 0
-            for page in reader.pages:
+            for number, page in enumerate(reader.pages, 1):
                 text = page.extract_text()
                 total += len(text)
-                if len(text) > 100000 or total > 5000000:
-                    raise InputError(f"The {edition} PDF exceeds extracted text limits.")
+                if len(text) > 100000:
+                    raise InputError(f"The {edition} PDF exceeds 100,000 characters on page {number}.")
+                if total > 5000000:
+                    raise InputError(f"The {edition} PDF exceeds 5,000,000 extracted characters.")
                 texts.append(text)
             return texts
     except InputError:
         raise
+    except PermissionError:
+        raise InputError(f"Cannot access the {edition} PDF. Check file permissions.") from None
     except Exception:
-        raise InputError(f"Cannot read the {edition} PDF. Check file access and PDF structure.") from None
+        raise InputError(f"Cannot read the {edition} PDF. Check file access or re-export the PDF.") from None
     finally:
         logging.disable(previous)
 
 
-def main(argv=None) -> int:
-    try:
-        args = _arguments(argv)
-        if args.out.exists() or args.out.is_symlink() or not args.out.parent.is_dir():
-            raise InputError("Choose a new output directory under an existing parent.")
-        spec = args.pages if args.list is None else _read_list(args.list)
-        old = _read_pdf(args.old, "old")
-        pages = parse_pages(spec, len(old))
-        rows = map_pages(old, _read_pdf(args.new, "new"), pages)
-        write_report(args.out, rows)
-    except InputError as error:
-        print(f"Error: {error}", file=sys.stderr)
-        return 2
-    except (OSError, ValueError):
-        print("Error: Check input encoding, output location and permissions.", file=sys.stderr)
-        return 2
+def _run(argv) -> int:
+    args = _arguments(argv)
+    if args.out.exists() or args.out.is_symlink():
+        raise InputError("The --out path already exists. Choose a new directory name.")
+    if not args.out.parent.is_dir():
+        raise InputError("Choose an existing parent directory for --out.")
+    spec = args.pages if args.list is None else _read_list(args.list)
+    old = _read_pdf(args.old, "old")
+    pages = parse_pages(spec, len(old))
+    rows = map_pages(old, _read_pdf(args.new, "new"), pages)
+    write_report(args.out, rows)
 
     counts = Counter(row.status for row in rows)
     print(f"Unchanged: {counts['unchanged']}  Moved: {counts['moved']}  Review: {counts['review']}")
@@ -103,3 +166,16 @@ def main(argv=None) -> int:
         return 1
     print("New page list in pages.txt. See report.html or mapping.csv for details.")
     return 0
+
+
+def main(argv=None) -> int:
+    try:
+        return _run(argv)
+    except KeyboardInterrupt:
+        print("Interrupted. Check the output directory before retrying.", file=sys.stderr)
+        return 130
+    except InputError as error:
+        print(f"Error: {error}", file=sys.stderr)
+    except (OSError, ValueError):
+        print("Error: Check input encoding, output location and permissions.", file=sys.stderr)
+    return 2
