@@ -10,6 +10,7 @@ from .core import Row
 REASONS = {
     "unique_text": "Unique text match / 文字唯一匹配",
     "no_text": "No extracted text / 未提取到文字",
+    "unreadable_text": "NUL or replacement character in text / 文字含空字符或替换字符",
     "short_text": "Too little distinctive text / 有效文字不足",
     "duplicate_old": "Repeated in old PDF / 旧版有重复页",
     "duplicate_new": "Repeated in new PDF / 新版有重复页",

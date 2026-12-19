@@ -69,6 +69,23 @@ class CommandTests(unittest.TestCase):
         self.invoke("--list", spec, code=0)
         self.assertEqual((self.out / "pages.txt").read_text().strip(), "1,3,4")
 
+    def test_identical_damaged_text_requires_review(self):
+        passages = [
+            "Measure the height of the oak tree\x00 and compare it with the nearby fence.",
+            "List the ingredients for a vegetable soup and explain each cooking step\ufffd.",
+        ]
+        pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+        for path, pages in [(self.old, passages), (self.new, passages[::-1])]:
+            pdf = Canvas(str(path), invariant=1)
+            for text in pages:
+                pdf.setFont("STSong-Light", 12)
+                pdf.drawString(40, 700, text)
+                pdf.showPage()
+            pdf.save()
+        rows = self.invoke("--pages", "1-2", code=1)
+        self.assertEqual([r["reason"] for r in rows], ["unreadable_text"] * 2)
+        self.assertEqual([r["candidates"] for r in rows], ["2", "1"])
+
     def test_chinese_text_and_footers(self):
         passages = [
             "从图书馆向东步行，到路口转向北方。记录经过的树木种类和数量，"

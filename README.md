@@ -106,8 +106,8 @@ The last command deliberately exits 1. Compare `demo/ready/pages.txt` with
   match misleading. A matching position says nothing about visual identity.
   **Check the originals even on exit 0** if a full copy coexists with retitled
   split sections, a long shared header dominates a short prompt, or both
-  text layers contain the same unreadable characters. These cases can pass
-  the automatic checks.
+  text layers contain the same garbled text. The tool flags NUL and Unicode
+  replacement characters for review, but other encoding errors may pass.
 - For visual changes use a [comparison tool](PRIOR-ART.md). This command only
   maps the requested entries. It does not inventory every insertion or deletion.
 

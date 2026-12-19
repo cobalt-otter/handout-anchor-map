@@ -8,7 +8,8 @@ The program reads both PDFs in full even if only one page is requested.
 
 1. Extract each page with pypdf in strict mode. Normalize Unicode to NFC and
    collapse runs of whitespace to one space. Preserve case, punctuation,
-   mathematical symbols and numbers.
+   mathematical symbols and numbers. If the source contains a NUL (U+0000)
+   or replacement character (U+FFFD), keep exact matches as hints only.
 2. Recognize an isolated final line such as `Page 3`, `Page 3 of 12` or
    `第 3 页` only when it agrees with that physical position and any printed
    total agrees with the file length. At least two pages in the same file must
@@ -17,7 +18,9 @@ The program reads both PDFs in full even if only one page is requested.
 3. Require at least 48 Unicode letters or numbers on the source page, and
    at least 24 distinct fingerprints of five-character windows after dropping
    spaces. Require the **whole normalized string** to occur exactly once in
-   each edition. This includes pages outside the assignment.
+   each edition. This includes pages outside the assignment. If the first
+   extracted line of a multiline page repeats in its edition, the remaining
+   text must also meet both minimums. The first line stays in the equality check.
 4. Check both editions for plausible rivals. Reject automatic assignment
    if a competing page has the same text after ignoring spaces and masking
    decimal digit runs, shares substantial text as a verbatim substring, or
@@ -38,6 +41,8 @@ equality.
 A score of at least 0.35 suggests a candidate. At 0.70 or above, an additional
 page blocks automatic matching. If either compact string contains the other
 and both pages meet the minimum text requirements, treat it as at least 0.70.
+The same veto applies if a competing page has a new first-line title and
+the rest meets both minimums and occurs verbatim in the requested page.
 This catches some fragments even when the sample is small. Exact matches
 and digit templates come first in hints, then remaining candidates by score
 with earlier positions first on ties. At most five are shown. Ambiguous or
@@ -50,7 +55,8 @@ short source pages only get exact hints, if any.
 | `similar_pages` | There is an exact match but another page competes with it. |
 | `text_changed` | No exact match. A partial match or template suggests where to look. |
 | `no_match` | No useful candidate. Check for removal, major edits or extraction problems. |
-| `short_text`, `no_text` | Too little distinctive text or none on the source page. |
+| `unreadable_text` | Source text contains a NUL or replacement character. Check the original pages. |
+| `short_text`, `no_text` | Too little distinctive text, including after a repeated first line, or no source text. |
 
 A partial match cannot distinguish edits from splits or merges. A candidate
 may be wrong, and fragments can be missed. Text might be identical while

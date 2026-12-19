@@ -3,7 +3,7 @@
 import heapq
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from zlib import crc32
 
@@ -57,7 +57,7 @@ _FOOTER = re.compile(
 )
 
 
-def _normalize(texts: list[str]) -> list[str]:
+def _normalize(texts: list[str]) -> list[tuple[str, str]]:
     # Require the same label format to agree with physical positions repeatedly.
     footers = defaultdict(list)
     pages = []
@@ -72,7 +72,9 @@ def _normalize(texts: list[str]) -> list[str]:
         if len(group) >= 2:
             for lines in group:
                 lines.pop()
-    return [" ".join(" ".join(lines).split()) for lines in pages]
+    # Keep the first line for rejecting weak evidence. Full text still decides equality.
+    return [(" ".join(" ".join(lines).split()), "".join(lines[0].split()) if lines else "")
+            for lines in pages]
 
 
 def _sketch(text: str) -> set[int]:
@@ -84,13 +86,17 @@ def _sketch(text: str) -> set[int]:
 
 class _Edition:
     def __init__(self, texts: list[str]):
-        self.text = _normalize(texts)
+        pages = _normalize(texts)
+        self.text = [text for text, _ in pages]
+        headings = Counter(first for _, first in pages)
+        self.short_after_header = set()
+        self.fragments = []
         self.positions = defaultdict(list)
         self.templates = defaultdict(list)
         self.sketches = []
         self.compact = []
         self.substantial = []
-        for i, text in enumerate(self.text, 1):
+        for i, (text, first) in enumerate(pages, 1):
             self.positions[text].append(i)
             # Looser representations may veto a match, never confirm one.
             compact = text.replace(" ", "")
@@ -98,9 +104,19 @@ class _Edition:
             self.templates[_template(compact)].append(i)
             sketch = _sketch(compact)
             self.sketches.append(sketch)
-            self.substantial.append(
-                sum(c.isalnum() for c in compact) >= MIN_ALNUM and len(sketch) >= MIN_WINDOWS
+            alnum = sum(c.isalnum() for c in compact)
+            self.substantial.append(alnum >= MIN_ALNUM and len(sketch) >= MIN_WINDOWS)
+            body = compact[len(first):]
+            # Removing a prefix loses at most one window per removed character.
+            # Only resample if this lower bound cannot establish enough variety.
+            substantial_body = (
+                bool(body) and self.substantial[-1]
+                and alnum - sum(c.isalnum() for c in first) >= MIN_ALNUM
+                and (len(sketch) - len(first) >= MIN_WINDOWS or len(_sketch(body)) >= MIN_WINDOWS)
             )
+            self.fragments.append(body if substantial_body else None)
+            if body and headings[first] > 1 and not substantial_body:
+                self.short_after_header.add(i)
 
     def overlaps(self, text: str, sketch: set[int]) -> list[tuple[float, int]]:
         hits = []
@@ -112,6 +128,9 @@ class _Edition:
             # separate full copy of the original page is also present.
             candidate = self.compact[index]
             if self.substantial[index] and (candidate in text or text in candidate):
+                score = max(score, RIVAL_THRESHOLD)
+            # A split can acquire a new first-line title in either edition.
+            elif self.fragments[index] and self.fragments[index] in text:
                 score = max(score, RIVAL_THRESHOLD)
             if score >= HINT_THRESHOLD:
                 hits.append((score, index + 1))
@@ -132,12 +151,16 @@ def _match(number: int, old: _Edition, new: _Edition) -> Row:
 
     if not text:
         return review("no_text")
+    if "\x00" in text or "\ufffd" in text:
+        return review("unreadable_text", exact)
     if not old.substantial[number - 1]:
         return review("short_text", exact)
     if len(old.positions[text]) > 1:
         return review("duplicate_old", exact)
     if len(exact) > 1:
         return review("duplicate_new", exact)
+    if number in old.short_after_header or (exact and exact[0] in new.short_after_header):
+        return review("short_text", exact)
 
     compact = old.compact[number - 1]
     template = _template(compact)

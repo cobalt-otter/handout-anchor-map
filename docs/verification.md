@@ -87,7 +87,7 @@ A simulated keyboard interrupt while rendering HTML returned 130 and removed
 the incomplete result. Abrupt process termination and power loss were not
 tested. No new platform or browser coverage is claimed.
 
-### Known matching limitations
+### Matching limitations observed in 0.1.1
 
 Five extra synthetic probes on the original installed command returned 0
 when manual review would be safer. They covered a complete page alongside
@@ -96,3 +96,11 @@ question, and identical NUL or replacement characters on both sides.
 These probes are separate from the passing suite. **This patch does not
 change the matching algorithm.** Inspect such assignments manually.
 No performance change is claimed.
+
+The subsequent `test_identical_damaged_text_requires_review` regression
+covers matching NUL and replacement characters in two synthetic PDFs.
+Both pages now require review and retain their exact candidates as hints.
+Two further regressions in `tests/test_review.py` cover fragments given new
+single-line titles and short prompts under a repeated first line in either
+edition. These cases now require review. Multiline headers, rewritten
+fragments and other font mapping errors can still evade these checks.

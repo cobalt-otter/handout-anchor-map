@@ -20,6 +20,27 @@ PART_B = (
 
 
 class ReviewTests(unittest.TestCase):
+    def test_retitled_fragments_compete_with_a_complete_copy(self):
+        full = PART_A + " " + PART_B
+        split = [full, "Glacier activity\n" + PART_A, "Chart activity\n" + PART_B]
+        for old, new in [([full], split), (split, [full])]:
+            row, = map_pages(old, new, [1])
+            self.assertEqual(row.reason, "similar_pages")
+            self.assertIsNone(row.new_page)
+            self.assertEqual(row.candidates[0], 1)
+        # Removing a title may veto a match, never establish one.
+        row, = map_pages([PART_A], split[1:], [1])
+        self.assertIsNone(row.new_page)
+
+    def test_shared_first_line_cannot_supply_the_minimum_text(self):
+        title = "Regional fieldwork and observation workbook | Landscape and climate\n"
+        short = title + "Ice or rock?"
+        edition = [short, title + PART_B]
+        for old, new in [([short], edition), (edition, [short])]:
+            row, = map_pages(old, new, [1])
+            self.assertEqual(row, Row(1, None, "review", "short_text", (1,)))
+        self.assertEqual(map_pages(edition, edition, [2])[0].new_page, 2)
+
     def test_exact_page_also_appears_as_fragments(self):
         full = PART_A + " " + PART_B
         for a, b in [([full], [full, PART_A, PART_B]), ([full, PART_B], [full])]:
