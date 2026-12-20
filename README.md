@@ -111,4 +111,6 @@ The last command deliberately exits 1. Compare `demo/ready/pages.txt` with
 - For visual changes use a [comparison tool](PRIOR-ART.md). This command only
   maps the requested entries. It does not inventory every insertion or deletion.
 
-[MIT license](LICENSE)
+[MITNC-1.0](LICENSE)
+
+本分支中本项目有权授权的原创材料使用 [MITNC-1.0](LICENSE)。已发布的旧版、第三方组件和单独标注许可的快照，均保留各自的原许可。
