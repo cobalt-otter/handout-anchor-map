@@ -1,6 +1,7 @@
 """Local output. Only fixed labels and page numbers enter the report."""
 
 import csv
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -124,7 +125,7 @@ Physical pages start at 1. Only text was compared. Check diagrams and layout sep
 """
 
 
-def write_report(directory: Path, rows: list[Row]) -> None:
+def write_report(directory: Path, rows: list[Row], *, with_json: bool = False) -> None:
     ready = page_list(rows)
     directory.mkdir(mode=0o700)
     created = []
@@ -146,6 +147,23 @@ def write_report(directory: Path, rows: list[Row]) -> None:
         if ready is not None:
             with create("pages.txt") as stream:
                 stream.write(ready + "\n")
+        if with_json:
+            counts = Counter(row.status for row in rows)
+            payload = {
+                "schema_version": 1,
+                "ready": ready is not None,
+                "page_list": ready,
+                "pages": [row.new_page for row in rows] if ready is not None else None,
+                "counts": {key: counts.get(key, 0) for key in STATUS},
+                "rows": [
+                    {"old_page": row.old_page, "new_page": row.new_page,
+                     "status": row.status, "reason": row.reason,
+                     "candidates": list(row.candidates)}
+                    for row in rows
+                ],
+            }
+            with create("mapping.json") as stream:
+                stream.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     except BaseException:
         for path in created:
             path.unlink(missing_ok=True)

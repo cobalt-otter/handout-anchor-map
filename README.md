@@ -19,6 +19,8 @@ assignment would trigger review because its text occurs twice in the revision.
 | 5 | — | Partial text match | The example splits this page across 7 and 8 |
 | 6 | — | Partial text match | New page 9 changes the number of measurements |
 
+--json 选项：在 `--out` 目录中额外生成机器可读的 `mapping.json`（`schema_version: 1`），包含 `ready`、`page_list`（与 `pages.txt` 内容一致）、`pages`（新页码数组或 `null`）、固定状态的 `counts` 和逐条 `rows`。不指定 `--json` 时原有输出文件与 stdout 逐字节不变。PDF 与列表文件现在在同一个已验证的普通文件句柄上读取。
+
 ## Quick start
 
 Use Python 3.10+ and a local copy of this repository. In the extracted folder,

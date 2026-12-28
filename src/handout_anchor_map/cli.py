@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 import stat
 import sys
 import warnings
@@ -52,6 +53,8 @@ Exit codes
                         help="UTF-8 list of old pages, comma or newline separated")
     parser.add_argument("--out", action=_Once, type=Path, metavar="DIR",
                         help="New directory under an existing parent")
+    parser.add_argument("--json", dest="with_json", action="store_true",
+                        help="Also write mapping.json inside --out")
     parser.add_argument("--version", action="store_true", help="Show installed version and exit")
     try:
         args = parser.parse_args(argv)
@@ -76,72 +79,79 @@ Exit codes
     return args
 
 
-def _file_size(path: Path, label: str) -> int:
+def _open_regular(path: Path, label: str, max_size: int):
     try:
-        info = path.stat()
+        stream = path.open("rb")
     except (FileNotFoundError, NotADirectoryError):
         raise InputError(f"{label} not found. Check the path and current directory.") from None
     except OSError:
         raise InputError(f"Cannot access the {label}. Check file permissions.") from None
-    if not stat.S_ISREG(info.st_mode):
-        raise InputError(f"Choose a regular file for the {label}.")
-    return info.st_size
+    try:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise InputError(f"Choose a regular file for the {label}.")
+        if info.st_size > max_size:
+            stream.close()
+            if max_size == 100 * 1024**2:
+                raise InputError(f"The {label} exceeds 100 MiB.")
+            raise InputError("Page list exceeds 64 KiB.")
+        return stream, info.st_size
+    except BaseException:
+        stream.close()
+        raise
 
 
 def _read_list(path: Path) -> str:
-    _file_size(path, "--list file")
-    try:
-        with path.open("rb") as stream:
+    stream, _ = _open_regular(path, "--list file", LIST_LIMIT)
+    with stream:
+        try:
             data = stream.read(LIST_LIMIT + 1)
-        if len(data) > LIST_LIMIT:
-            raise InputError("Page list exceeds 64 KiB.")
-        return data.decode("utf-8-sig")
-    except UnicodeError:
-        raise InputError("Save the --list file as UTF-8 plain text.") from None
-    except OSError:
-        raise InputError("Cannot read the --list file. Check file permissions.") from None
+            if len(data) > LIST_LIMIT:
+                raise InputError("Page list exceeds 64 KiB.")
+            return data.decode("utf-8-sig")
+        except UnicodeError:
+            raise InputError("Save the --list file as UTF-8 plain text.") from None
+        except OSError:
+            raise InputError("Cannot read the --list file. Check file permissions.") from None
 
 
 def _read_pdf(path: Path, edition: str) -> list[str]:
-    size = _file_size(path, f"{edition} PDF")
-    if not size:
-        raise InputError(f"The {edition} PDF is empty. Choose a complete copy.")
-    if size > 100 * 1024**2:
-        raise InputError(f"The {edition} PDF exceeds 100 MiB.")
+    stream, size = _open_regular(path, f"{edition} PDF", 100 * 1024**2)
+    with stream:
+        if not size:
+            raise InputError(f"The {edition} PDF is empty. Choose a complete copy.")
 
-    # Keep help and argument checks independent of the PDF engine.
-    from pypdf import PdfReader
+        from pypdf import PdfReader
 
-    # Parser warnings and exceptions may contain fragments of the source file.
-    previous = logging.root.manager.disable
-    try:
-        logging.disable(logging.CRITICAL)
-        with warnings.catch_warnings(), path.open("rb") as stream:
-            warnings.simplefilter("ignore")
-            reader = PdfReader(stream, strict=True)
-            if reader.is_encrypted:
-                raise InputError(f"The {edition} PDF is encrypted. Choose an unencrypted copy.")
-            if not 1 <= len(reader.pages) <= 1000:
-                raise InputError(f"The {edition} PDF must have 1 to 1,000 pages.")
-            texts = []
-            total = 0
-            for number, page in enumerate(reader.pages, 1):
-                text = page.extract_text()
-                total += len(text)
-                if len(text) > 100000:
-                    raise InputError(f"The {edition} PDF exceeds 100,000 characters on page {number}.")
-                if total > 5000000:
-                    raise InputError(f"The {edition} PDF exceeds 5,000,000 extracted characters.")
-                texts.append(text)
-            return texts
-    except InputError:
-        raise
-    except PermissionError:
-        raise InputError(f"Cannot access the {edition} PDF. Check file permissions.") from None
-    except Exception:
-        raise InputError(f"Cannot read the {edition} PDF. Check file access or re-export the PDF.") from None
-    finally:
-        logging.disable(previous)
+        previous = logging.root.manager.disable
+        try:
+            logging.disable(logging.CRITICAL)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                reader = PdfReader(stream, strict=True)
+                if reader.is_encrypted:
+                    raise InputError(f"The {edition} PDF is encrypted. Choose an unencrypted copy.")
+                if not 1 <= len(reader.pages) <= 1000:
+                    raise InputError(f"The {edition} PDF must have 1 to 1,000 pages.")
+                texts = []
+                total = 0
+                for number, page in enumerate(reader.pages, 1):
+                    text = page.extract_text()
+                    total += len(text)
+                    if len(text) > 100000:
+                        raise InputError(f"The {edition} PDF exceeds 100,000 characters on page {number}.")
+                    if total > 5000000:
+                        raise InputError(f"The {edition} PDF exceeds 5,000,000 extracted characters.")
+                    texts.append(text)
+                return texts
+        except InputError:
+            raise
+        except PermissionError:
+            raise InputError(f"Cannot access the {edition} PDF. Check file permissions.") from None
+        except Exception:
+            raise InputError(f"Cannot read the {edition} PDF. Check file access or re-export the PDF.") from None
+        finally:
+            logging.disable(previous)
 
 
 def _run(argv) -> int:
@@ -154,7 +164,7 @@ def _run(argv) -> int:
     old = _read_pdf(args.old, "old")
     pages = parse_pages(spec, len(old))
     rows = map_pages(old, _read_pdf(args.new, "new"), pages)
-    write_report(args.out, rows)
+    write_report(args.out, rows, with_json=args.with_json)
 
     counts = Counter(row.status for row in rows)
     print(f"Unchanged: {counts['unchanged']}  Moved: {counts['moved']}  Review: {counts['review']}")
